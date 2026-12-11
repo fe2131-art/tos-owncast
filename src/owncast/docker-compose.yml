@@ -1,0 +1,235 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Owncast live streaming
+    # server packaged unmodified
+    # from the official
+    # owncast/owncast Docker Hub
+    # image, version-pinned to
+    # the 0.3.0 tag for amd64
+    # and arm64 (verified from
+    # the Docker Hub API), not
+    # latest. Owncast is MIT
+    # licensed (see
+    # upstream-LICENSE.txt) and
+    # the Owncast name is a
+    # trademark of its owner
+    # (see the .lang, disclosed
+    # in all 26 languages). One
+    # container, no external
+    # database: the embedded
+    # SQLite database, HLS
+    # segments, chat history,
+    # logs and uploaded files
+    # live in the TOS data
+    # folder mounted at
+    # /app/data.
+    image: owncast/owncast:0.3.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is
+    # Owncast's data directory
+    # (/app/data: owncast.db,
+    # hls/, logs/, emoji/,
+    # public/) and also holds
+    # the generated credential
+    # files admin-password.txt
+    # and stream-key.txt (see
+    # the wrapper below). An
+    # empty folder is safe:
+    # first start generates the
+    # credentials and Owncast
+    # initialises its database
+    # there. Keep the folder
+    # private and backed up: it
+    # holds every setting, the
+    # chat history and both
+    # credential files.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/app/data
+    # Two published ports, both
+    # required for the main
+    # function: the web UI,
+    # player, chat and admin
+    # (8080 inside the
+    # container) at <NAS>:18501,
+    # and RTMP ingest (1935
+    # inside the container) at
+    # <NAS>:1935, the standard
+    # RTMP port broadcasting
+    # software such as OBS
+    # expects (rtmp://<NAS>/live
+    # plus the stream key).
+    # There is no fixed or
+    # default credential: the
+    # upstream defaults (admin
+    # password and stream key
+    # both abc123) are replaced
+    # on every start by random
+    # values from the data
+    # folder (see below).
+    # Traffic is plain
+    # unencrypted HTTP and
+    # RTMP, so trusted LAN
+    # only, never expose it to
+    # the internet without your
+    # own HTTPS reverse proxy;
+    # anyone on the LAN can
+    # watch and use chat
+    # without an account (see
+    # the .lang, disclosed in
+    # all 26 languages).
+    ports:
+      - "18501:8080"
+      - "1935:1935"
+    # Timezone and a loopback
+    # proxy bypass only. No
+    # credential is set here:
+    # the admin password and
+    # stream key are generated
+    # by the wrapper below and
+    # passed as -adminpassword
+    # and -streamkey.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+    # user: "0:0" is only for
+    # the wrapper below. The
+    # official image (Alpine
+    # base, no USER in its
+    # config, entrypoint
+    # /app/owncast) runs as
+    # root by default and has
+    # no setup step that
+    # chowns the data folder,
+    # so a root-owned TOS data
+    # folder would make the
+    # data unwritable for an
+    # unprivileged user. The
+    # wrapper starts as root to
+    # generate the credentials
+    # and chown the data folder
+    # to the image's owncast
+    # user (uid/gid 101:101,
+    # from the upstream
+    # Dockerfile), then drops
+    # privileges with setpriv
+    # and the server itself
+    # runs as owncast 101:101.
+    # No privileged mode, host
+    # networking or device
+    # access is needed (8080
+    # and 1935 are above the
+    # privileged port range).
+    user: "0:0"
+    # No credential is
+    # packaged. Upstream
+    # Owncast seeds a fixed
+    # default admin password
+    # and a fixed default
+    # stream key (both abc123),
+    # so this wrapper generates
+    # a random 48-hex-character
+    # admin password and stream
+    # key on first start, saves
+    # them as
+    # /app/data/admin-
+    # password.txt
+    # and /app/data/stream-
+    # key.txt
+    # (mode 600) in the TOS
+    # data folder and passes
+    # them on every start via
+    # -adminpassword and
+    # -streamkey; the temporary
+    # stream key replaces the
+    # database key list, so
+    # abc123 never works. Read
+    # those two files in the
+    # data folder to log in to
+    # /admin (user admin) and
+    # to configure broadcasting
+    # software. The files are
+    # authoritative: changing
+    # the password or stream
+    # key in the admin UI is
+    # reverted on restart, so
+    # edit the files and
+    # restart to change them.
+    # This is disclosed in the
+    # .lang in all 26
+    # languages.
+    # Third-party connection
+    # disclosure: by default
+    # Owncast makes no outbound
+    # connections and sends no
+    # analytics or telemetry:
+    # federation (ActivityPub),
+    # the owncast.directory
+    # listing and S3 storage
+    # are all disabled by
+    # default (verified live).
+    # Only if the admin enables
+    # them does it contact
+    # federated servers,
+    # owncast.directory, the
+    # configured S3 endpoint or
+    # configured webhook URLs.
+    # The default welcome page
+    # embeds a sample video
+    # hosted at
+    # assets.owncast.tv
+    # / videos.owncast.online,
+    # which a visitor's browser
+    # loads until the admin
+    # edits that page. Privacy:
+    # the stream, chat names
+    # and messages, viewer
+    # addresses and settings
+    # are stored in the data
+    # folder on this NAS only,
+    # unless such an external
+    # service is configured.
+    # This is disclosed in the
+    # .lang in all 26
+    # languages.
+    # Healthcheck: the image
+    # has no curl, so the probe
+    # uses busybox wget with
+    # proxy variables removed
+    # to HTTP-GET / on the web
+    # port and require a
+    # successful reply.
+    # start_period covers the
+    # first-start database
+    # initialisation.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /app/data
+        if [ ! -s /app/data/admin-password.txt ]; then
+          head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /app/data/admin-password.txt
+          chmod 600 /app/data/admin-password.txt
+        fi
+        if [ ! -s /app/data/stream-key.txt ]; then
+          head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /app/data/stream-key.txt
+          chmod 600 /app/data/stream-key.txt
+        fi
+        chown -R 101:101 /app/data
+        cd /app
+        export HOME=/tmp
+        exec setpriv --reuid=101 --regid=101 --clear-groups /app/owncast -adminpassword "$(cat /app/data/admin-password.txt)" -streamkey "$(cat /app/data/stream-key.txt)"
+    healthcheck:
+      test: ["CMD", "/bin/sh", "-c", "env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY wget -q -O /dev/null http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18501
+    protocol: http
