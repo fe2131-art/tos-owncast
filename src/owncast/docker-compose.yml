@@ -94,35 +94,14 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - no_proxy=127.0.0.1,localhost
-    # user: "0:0" is only for
-    # the wrapper below. The
-    # official image (Alpine
-    # base, no USER in its
-    # config, entrypoint
-    # /app/owncast) runs as
-    # root by default and has
-    # no setup step that
-    # chowns the data folder,
-    # so a root-owned TOS data
-    # folder would make the
-    # data unwritable for an
-    # unprivileged user. The
-    # wrapper starts as root to
-    # generate the credentials
-    # and chown the data folder
-    # to the image's owncast
-    # user (uid/gid 101:101,
-    # from the upstream
-    # Dockerfile), then drops
-    # privileges with setpriv
-    # and the server itself
-    # runs as owncast 101:101.
-    # No privileged mode, host
-    # networking or device
-    # access is needed (8080
-    # and 1935 are above the
-    # privileged port range).
-    user: "0:0"
+    # V1 remediation 2026-12-15 (campaign batch B4): runs as
+    # uid/gid 101:101 (owncast), the image's own user (from
+    # the upstream Dockerfile). The TOS installer chowns the
+    # app data folder (/app/data) to this UID, so the wrapper
+    # no longer needs root to generate the credentials or
+    # chown the folder; the setpriv drop is removed and the
+    # server is execed directly as this user.
+    user: "101:101"
     # No credential is
     # packaged. Upstream
     # Owncast seeds a fixed
@@ -218,10 +197,13 @@ services:
           head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /app/data/stream-key.txt
           chmod 600 /app/data/stream-key.txt
         fi
-        chown -R 101:101 /app/data
+        # Runs as uid 101 already (user: above); the old chown
+        # and setpriv drop are removed. The credential files
+        # are created by this user, so they are already owned
+        # by 101.
         cd /app
         export HOME=/tmp
-        exec setpriv --reuid=101 --regid=101 --clear-groups /app/owncast -adminpassword "$(cat /app/data/admin-password.txt)" -streamkey "$(cat /app/data/stream-key.txt)"
+        exec /app/owncast -adminpassword "$(cat /app/data/admin-password.txt)" -streamkey "$(cat /app/data/stream-key.txt)"
     healthcheck:
       test: ["CMD", "/bin/sh", "-c", "env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY wget -q -O /dev/null http://127.0.0.1:8080/"]
       interval: 30s
